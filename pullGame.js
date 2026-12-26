@@ -16,29 +16,33 @@ const igdb = (endpoint, body) =>
     body,
   }).then((r) => r.json());
 
-// 1) Random offset within the top N games by IGDB page visits
+// IGDB returns protocol-relative thumbnail URLs ("//images.igdb.com/.../t_thumb/xyz.jpg").
+// Make them absolute and swap in a bigger size.
+const imageUrl = (url, size) => url && `https:${url.replace("t_thumb", size)}`;
+
+// Random offset within the top N games by total rating count
 const offset = Math.floor(Math.random() * TOP_N);
 
-// 2) Fetch only the game at that offset
-const [{ id: game_id }] = await igdb(
-    "games",
-    `fields name,screenshots.url,rating,release_dates.date,release_dates.platform.name,genres.name,involved_companies.company.name, involved_companies.developer, involved_companies.publisher;
-    where screenshots != null & game_type=0;
-    sort total_rating_count desc;
-    limit 1;
-    offset ${offset};`
-);
-
-// 3) Get its details
+// Fetch the game at that offset with every field we need, in one request
 const [game] = await igdb(
   "games",
-  `fields name,summary,cover.url,first_release_date,total_rating,total_rating_count,genres.name,release_dates.date,release_dates.platform.name,involved_companies.company.name,involved_companies.developer; where id = ${game_id};`
+  `fields name,cover.url,screenshots.url,first_release_date,total_rating,total_rating_count,
+    genres.name,release_dates.date,release_dates.platform.name,
+    involved_companies.company.name,involved_companies.developer;
+  where screenshots != null & game_type = 0;
+  sort total_rating_count desc;
+  limit 1;
+  offset ${offset};`
 );
+
+if (!game) throw new Error(`No game found at offset ${offset}`);
 
 // Keep only platforms released on the original release date, and only developer companies
 game.platforms = [...new Set(game.release_dates?.filter((r) => r.date === game.first_release_date).map((r) => r.platform?.name))];
 game.developers = game.involved_companies?.filter((c) => c.developer).map((c) => c.company.name);
 game.genres = game.genres?.map((g) => g.name);
+game.cover = imageUrl(game.cover?.url, "t_cover_big");
+game.screenshots = game.screenshots?.map((s) => imageUrl(s.url, "t_screenshot_big"));
 delete game.release_dates;
 delete game.involved_companies;
 
