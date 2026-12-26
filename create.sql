@@ -7,6 +7,7 @@ create table if not exists game (
     game_rating real not null,
     game_rating_count integer not null,
     game_original_release_date text not null, -- YYYY-MM-DD
+    game_raw_screenshot_count integer not null,
     current_screenshot_number integer not null default 1
     check (current_screenshot_number between 1 and 6)
 );

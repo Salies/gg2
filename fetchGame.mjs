@@ -49,3 +49,4 @@ await Promise.all(
     return downloadFile(url, join(base, 'raw', `screenshot_${i}.jpg`)); // no need to make it 1-indexed since these are raw
   })
 );
+
