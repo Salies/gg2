@@ -1,4 +1,4 @@
-import { fetchRandomGame } from "./random-game.mjs";
+import { fetchRandomGame } from "./pullGame.mjs";
 
 const game = await fetchRandomGame();
-console.log(game.name, game.screenshots);
+console.log(game);

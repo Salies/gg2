@@ -28,15 +28,11 @@ const igdb = async (endpoint, body) =>
     body,
   }).then((r) => r.json());
 
-// IGDB returns protocol-relative URLs with a size segment ("//images.igdb.com/.../t_thumb/xyz.jpg").
-// Make them absolute and force the requested size, whatever size segment came back.
-const imageUrl = (url, size) => url && `https:${url.replace(/\/t_[a-z0-9_]+\//, `/${size}/`)}`;
-
 // Fetch the game at a given offset within the top N by total rating count
 const fetchGameAt = async (offset) => {
   const [game] = await igdb(
     "games",
-    `fields name,cover.url,screenshots.url,first_release_date,total_rating,total_rating_count,
+    `fields name,cover.image_id,screenshots.image_id,first_release_date,total_rating,total_rating_count,
       genres.name,release_dates.date,release_dates.platform.name,
       involved_companies.company.name,involved_companies.developer;
     where screenshots != null & cover != null & game_type = 0;
@@ -74,8 +70,9 @@ export async function fetchRandomGame() {
   game.platforms = [...new Set(game.release_dates?.filter((r) => r.date === game.first_release_date).map((r) => r.platform?.name))];
   game.developers = game.involved_companies?.filter((c) => c.developer).map((c) => c.company.name);
   game.genres = game.genres?.map((g) => g.name);
-  game.cover = imageUrl(game.cover?.url, "t_cover_big");
-  game.screenshots = game.screenshots?.map((s) => imageUrl(s.url, "t_1080p"));
+  // Image IDs only. Build a URL as https://images.igdb.com/igdb/image/upload/{size}/{id}.jpg
+  game.cover = game.cover?.image_id;
+  game.screenshots = game.screenshots?.map((s) => s.image_id);
   delete game.release_dates;
   delete game.involved_companies;
 

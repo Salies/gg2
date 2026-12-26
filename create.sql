@@ -3,14 +3,35 @@ pragma foreign_keys = on;
 create table if not exists game (
     igdb_id integer primary key,
     game_name text not null,
+    game_cover_image_id text not null,
+    game_rating real not null,
+    game_rating_count integer not null,
+    game_original_release_date text not null, -- YYYY-MM-DD
     current_screenshot_number integer not null default 1
     check (current_screenshot_number between 1 and 6)
 );
 
 create table if not exists screenshot (
-    igdb_screenshot_id integer primary key,
-    igdb_image_id text not null,
+    igdb_image_id text not null primary key,
     igdb_game_id integer not null references game(igdb_id) on delete cascade,
     screenshot_order integer not null check (screenshot_order between 1 and 6),
     unique (igdb_game_id, screenshot_order)
+);
+
+create table if not exists genre (
+    igdb_game_id integer not null references game(igdb_id) on delete cascade,
+    genre_name text not null,
+    primary key (igdb_game_id, genre_name)
+);
+
+create table if not exists platform (
+    igdb_game_id integer not null references game(igdb_id) on delete cascade,
+    platform_name text not null,
+    primary key (igdb_game_id, platform_name)
+);
+
+create table if not exists developer (
+    igdb_game_id integer not null references game(igdb_id) on delete cascade,
+    developer_name text not null,
+    primary key (igdb_game_id, developer_name)
 );
