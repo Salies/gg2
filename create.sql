@@ -11,13 +11,6 @@ create table if not exists game (
     check (current_screenshot_number between 1 and 6)
 );
 
-create table if not exists screenshot (
-    igdb_image_id text not null primary key,
-    igdb_game_id integer not null references game(igdb_id) on delete cascade,
-    screenshot_order integer not null check (screenshot_order between 1 and 6),
-    unique (igdb_game_id, screenshot_order)
-);
-
 -- technically this is "bad design" because we's store the id's and then strings
 -- for each id but this is so much simples I just don't gaf
 

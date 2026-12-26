@@ -1,0 +1,5 @@
+games/
+games/12345
+games/12345/raw/
+games/12345/processed/1_cropped,2_cropped,3_cropped,4_cropped,5_cropped.jpg
+games/12345/processed/1,2,3,4,5.jpg -- resized to 1920x1080, always - black bars
