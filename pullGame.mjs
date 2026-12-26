@@ -83,3 +83,5 @@ export async function fetchRandomGame() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.dir(await fetchRandomGame(), { depth: null });
 }
+
+// const url = `https://images.igdb.com/igdb/image/upload/t_1080p/${id}.jpg`;

@@ -18,6 +18,9 @@ create table if not exists screenshot (
     unique (igdb_game_id, screenshot_order)
 );
 
+-- technically this is "bad design" because we's store the id's and then strings
+-- for each id but this is so much simples I just don't gaf
+
 create table if not exists genre (
     igdb_game_id integer not null references game(igdb_id) on delete cascade,
     genre_name text not null,
