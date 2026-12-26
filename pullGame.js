@@ -32,7 +32,7 @@ const [{ id: game_id }] = await igdb(
 // 3) Get its details
 const [game] = await igdb(
   "games",
-  `fields name,summary,cover.url,first_release_date,total_rating,genres.name,release_dates.date,release_dates.platform.name,involved_companies.company.name,involved_companies.developer; where id = ${game_id};`
+  `fields name,summary,cover.url,first_release_date,total_rating,total_rating_count,genres.name,release_dates.date,release_dates.platform.name,involved_companies.company.name,involved_companies.developer; where id = ${game_id};`
 );
 
 // Keep only platforms released on the original release date, and only developer companies
