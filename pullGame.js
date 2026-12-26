@@ -3,6 +3,7 @@ process.loadEnvFile();
 const TWITCH_CLIENT_ID = process.env.TWITCH_CLIENT_ID;
 const TWITCH_SECRET = process.env.TWITCH_SECRET;
 const TOP_N = 100;
+const MIN_SCREENSHOTS = 6;
 
 const { access_token } = await fetch(
   `https://id.twitch.tv/oauth2/token?client_id=${TWITCH_CLIENT_ID}&client_secret=${TWITCH_SECRET}&grant_type=client_credentials`,
@@ -20,22 +21,38 @@ const igdb = (endpoint, body) =>
 // Make them absolute and force the requested size, whatever size segment came back.
 const imageUrl = (url, size) => url && `https:${url.replace(/\/t_[a-z0-9_]+\//, `/${size}/`)}`;
 
-// Random offset within the top N games by total rating count
-const offset = Math.floor(Math.random() * TOP_N);
+// Fetch the game at a given offset within the top N by total rating count
+const fetchGameAt = async (offset) => {
+  const [game] = await igdb(
+    "games",
+    `fields name,cover.url,screenshots.url,first_release_date,total_rating,total_rating_count,
+      genres.name,release_dates.date,release_dates.platform.name,
+      involved_companies.company.name,involved_companies.developer;
+    where screenshots != null & cover != null & game_type = 0;
+    sort total_rating_count desc;
+    limit 1;
+    offset ${offset};`
+  );
+  return game;
+};
 
-// Fetch the game at that offset with every field we need, in one request
-const [game] = await igdb(
-  "games",
-  `fields name,cover.url,screenshots.url,first_release_date,total_rating,total_rating_count,
-    genres.name,release_dates.date,release_dates.platform.name,
-    involved_companies.company.name,involved_companies.developer;
-  where screenshots != null & cover != null & game_type = 0;
-  sort total_rating_count desc;
-  limit 1;
-  offset ${offset};`
-);
+// Pick a random offset and fetch that game; if it has too few screenshots, try another.
+// Offsets already tried are skipped, so this ends after at most TOP_N requests.
+const tried = new Set();
+let game;
+while (tried.size < TOP_N) {
+  const offset = Math.floor(Math.random() * TOP_N);
+  if (tried.has(offset)) continue;
+  tried.add(offset);
 
-if (!game) throw new Error(`No game found at offset ${offset}`);
+  const candidate = await fetchGameAt(offset);
+  if (candidate?.screenshots?.length >= MIN_SCREENSHOTS) {
+    game = candidate;
+    break;
+  }
+}
+
+if (!game) throw new Error(`None of the top ${TOP_N} games has ${MIN_SCREENSHOTS}+ screenshots`);
 
 // Keep only platforms released on the original release date, and only developer companies
 game.platforms = [...new Set(game.release_dates?.filter((r) => r.date === game.first_release_date).map((r) => r.platform?.name))];
