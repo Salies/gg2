@@ -45,7 +45,7 @@ const fetchGameAt = async (offset, excludeIds) => {
     "games",
     `fields name,cover.image_id,screenshots.image_id,first_release_date,total_rating,total_rating_count,
       genres.name,release_dates.date,release_dates.platform.name,
-      involved_companies.company.name,involved_companies.developer,alternative_names.name,similar_games.name;
+      involved_companies.company.name,involved_companies.developer,alternative_names.name,similar_games.name,franchise.name,franchises.name;
     where screenshots != null & cover != null & total_rating != null & first_release_date != null & game_type = 0${excludeClause};
     sort total_rating_count desc;
     limit 1;
@@ -87,11 +87,14 @@ export async function fetchRandomGame() {
   game.genres = [...new Set(game.genres?.map((g) => g.name))];
   game.alternative_names = [...new Set(game.alternative_names?.map((a) => a.name))];
   game.similar_games = [...new Set(game.similar_games?.map((g) => g.name))];
+  // IGDB splits these into the main franchise and the other ones; merge them, main first
+  game.franchises = [...new Set([game.franchise, ...(game.franchises ?? [])].filter(Boolean).map((f) => f.name))];
   // Image IDs only. Build a URL as https://images.igdb.com/igdb/image/upload/{size}/{id}.jpg
   game.cover = game.cover?.image_id;
   game.screenshots = game.screenshots?.map((s) => s.image_id);
   delete game.release_dates;
   delete game.involved_companies;
+  delete game.franchise;
 
   return game;
 }

@@ -44,3 +44,9 @@ create table if not exists similar_game (
     similar_game_name text not null,
     primary key (igdb_game_id, similar_game_name)
 );
+
+create table if not exists franchise (
+    igdb_game_id integer not null references game(igdb_id) on delete cascade,
+    franchise_name text not null,
+    primary key (igdb_game_id, franchise_name)
+);

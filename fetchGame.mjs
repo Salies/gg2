@@ -85,6 +85,7 @@ try {
   insertNames('developer', 'developer_name', game.developers);
   insertNames('alt_name', 'game_alt_name', game.alternative_names);
   insertNames('similar_game', 'similar_game_name', game.similar_games);
+  insertNames('franchise', 'franchise_name', game.franchises);
 
   db.exec('commit');
 } catch (err) {
