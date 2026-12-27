@@ -1,6 +1,6 @@
 mod data;
 
-use data::{GAMES, Game, LEVELS, SEEDED_GUESSES};
+use data::{GAMES, Game, LEVELS, SEEDED_GUESSES, Verdict};
 use iced::widget::{
     Column, button, column, container, responsive, row, scrollable, stack, text, text_input,
 };
@@ -9,16 +9,17 @@ use iced::{Border, Center, Color, Element, Fill, Right, Size, Theme, Top, border
 fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         .title("Guess the Game — UI mock")
-        .theme(Theme::TokyoNight)
+        .theme(THEME)
         .window_size(Size::new(1100.0, 720.0))
         .centered()
         .run()
 }
 
+const THEME: Theme = Theme::TokyoNight;
+
 struct Round {
     number: usize,
     guesses: Vec<String>,
-    won: bool,
 }
 
 impl Round {
@@ -26,7 +27,6 @@ impl Round {
         Self {
             number,
             guesses: Vec::new(),
-            won: false,
         }
     }
 
@@ -35,13 +35,24 @@ impl Round {
         &GAMES[(self.number - 1) % GAMES.len()]
     }
 
-    fn finished(&self) -> bool {
-        self.won || self.guesses.len() >= LEVELS
+    fn verdicts(&self) -> impl Iterator<Item = Verdict> + '_ {
+        self.guesses.iter().map(|guess| self.game().judge(guess))
     }
 
-    fn wrong_guesses(&self) -> &[String] {
-        let n = self.guesses.len() - usize::from(self.won);
-        &self.guesses[..n]
+    fn won(&self) -> bool {
+        self.verdicts().last() == Some(Verdict::Correct)
+    }
+
+    fn finished(&self) -> bool {
+        self.won() || self.guesses.len() >= LEVELS
+    }
+
+    /// Every guess except the winning one, with its verdict (wrong or right franchise).
+    fn misses(&self) -> impl Iterator<Item = (&String, Verdict)> {
+        self.guesses
+            .iter()
+            .zip(self.verdicts())
+            .filter(|(_, verdict)| *verdict != Verdict::Correct)
     }
 
     /// Highest level that can be viewed.
@@ -63,33 +74,46 @@ impl Round {
     }
 
     fn level_status(&self, level: usize) -> LevelStatus {
-        if level <= self.guesses.len() {
-            if self.won && level == self.guesses.len() {
-                LevelStatus::Correct
-            } else {
-                LevelStatus::Wrong
-            }
-        } else if level <= self.unlocked() {
-            LevelStatus::Open
-        } else {
-            LevelStatus::Locked
+        match self.guesses.get(level - 1) {
+            Some(guess) => match self.game().judge(guess) {
+                Verdict::Correct => LevelStatus::Correct,
+                Verdict::Franchise => LevelStatus::Franchise,
+                Verdict::Wrong => LevelStatus::Wrong,
+            },
+            None if level <= self.unlocked() => LevelStatus::Open,
+            None => LevelStatus::Locked,
         }
     }
 
-    /// e.g. "Game 1 - •••✓", "Game 2 - ✦", "Game 3 - ••••••✗".
+    /// The result after "Game N - ": one emoji per miss (▪️ wrong, 🟡 right franchise),
+    /// then ✅ (won), ✨ (won first try) or ❌ (lost). Empty for a new round.
+    fn marks(&self) -> Vec<&'static str> {
+        let mut marks: Vec<_> = self
+            .misses()
+            .map(|(_, verdict)| match verdict {
+                Verdict::Franchise => "🟡",
+                _ => "▪️",
+            })
+            .collect();
+        if self.won() {
+            marks.push(if self.guesses.len() == 1 {
+                "✨"
+            } else {
+                "✅"
+            });
+        } else if self.finished() {
+            marks.push("❌");
+        }
+        marks
+    }
+
+    /// Sidebar entry, e.g. "Game 1 - 🟡 🟡 ▪️ ✅", "Game 2 - ✨", "Game 5".
     fn label(&self) -> String {
-        let dots = "•".repeat(self.wrong_guesses().len());
-        let mark = match (self.won, self.finished()) {
-            (true, _) if self.guesses.len() == 1 => "✦",
-            (true, _) => "✓",
-            (false, true) => "✗",
-            (false, false) => "",
-        };
-        let result = format!("{dots}{mark}");
-        if result.is_empty() {
+        let marks = self.marks();
+        if marks.is_empty() {
             format!("Game {}", self.number)
         } else {
-            format!("Game {} - {result}", self.number)
+            format!("Game {} - {}", self.number, marks.join(" "))
         }
     }
 }
@@ -97,6 +121,7 @@ impl Round {
 #[derive(Clone, Copy)]
 enum LevelStatus {
     Correct,
+    Franchise,
     Wrong,
     Open,
     Locked,
@@ -126,7 +151,6 @@ impl App {
             .map(|(i, guesses)| {
                 let mut round = Round::new(i + 1);
                 round.guesses = guesses.iter().map(|g| g.to_string()).collect();
-                round.won = round.game().matches(guesses.last().unwrap());
                 round
             })
             .collect();
@@ -162,7 +186,6 @@ impl App {
                 if guess.is_empty() || round.finished() {
                     return;
                 }
-                round.won = round.game().matches(&guess);
                 round.guesses.push(guess);
                 self.level = round.current_level();
                 self.input.clear();
@@ -192,7 +215,7 @@ impl App {
                 .width(Fill)
                 .padding([3, 8])
                 .style(if i == self.selected {
-                    button::primary
+                    selected_entry
                 } else {
                     button::text
                 })
@@ -232,7 +255,7 @@ impl App {
             .width(Fill);
 
         if round.finished() {
-            let (result, style): (_, fn(&Theme) -> text::Style) = if round.won {
+            let (result, style): (_, fn(&Theme) -> text::Style) = if round.won() {
                 ("Correct!", text::success)
             } else {
                 ("Out of guesses", text::danger)
@@ -337,6 +360,7 @@ impl App {
                 .style(move |theme: &Theme, button_status| {
                     let mut style = match status {
                         LevelStatus::Correct => button::success(theme, button_status),
+                        LevelStatus::Franchise => button::warning(theme, button_status),
                         LevelStatus::Wrong => button::danger(theme, button_status),
                         LevelStatus::Open | LevelStatus::Locked => {
                             button::secondary(theme, button_status)
@@ -362,17 +386,35 @@ impl App {
 
     /// Takes the height left under the controls and scrolls when the guesses don't fit.
     fn wrong_guess_list(&self, width: f32) -> Element<'_, Message> {
-        let list = Column::with_children(self.round().wrong_guesses().iter().map(|guess| {
-            text(format!("✗ {guess}"))
-                .size(14)
-                .style(text::danger)
-                .into()
+        let round = self.round();
+        let list = Column::with_children(round.misses().map(|(guess, verdict)| {
+            match (verdict, &round.game().franchise) {
+                (Verdict::Franchise, Some(franchise)) => {
+                    text(format!("! {guess} (Franchise: {})", franchise.name))
+                        .size(14)
+                        .style(text::warning)
+                }
+                _ => text(format!("✗ {guess}")).size(14).style(text::danger),
+            }
+            .into()
         }))
         .spacing(2)
         .width(Fill)
         .align_x(Center);
 
         scrollable(list).width(width).height(Fill).into()
+    }
+}
+
+/// Selected sidebar entry: a faint tint with a cyan outline instead of a solid fill,
+/// so coloured marks like the yellow "!" stay readable.
+fn selected_entry(theme: &Theme, status: button::Status) -> button::Style {
+    let palette = theme.palette();
+    button::Style {
+        background: Some(palette.primary.scale_alpha(0.15).into()),
+        text_color: palette.text,
+        border: Border::default().rounded(2).width(1).color(palette.primary),
+        ..button::text(theme, status)
     }
 }
 
@@ -392,10 +434,10 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "Game 1 - •••✓",
-                "Game 2 - ✦",
-                "Game 3 - ••••••✗",
-                "Game 4 - •✓",
+                "Game 1 - 🟡 🟡 ▪️ ✅",
+                "Game 2 - ✨",
+                "Game 3 - ▪️ ▪️ ▪️ ▪️ ▪️ ▪️ ❌",
+                "Game 4 - ▪️ ✅",
                 "Game 5"
             ]
         );
@@ -415,9 +457,9 @@ mod tests {
         app.update(Message::NewGame); // disabled while in progress
         assert_eq!(app.rounds.len(), 5);
         guess(&mut app, "  portal ii ");
-        assert!(app.round().won);
+        assert!(app.round().won());
         assert_eq!(app.level, 2);
-        assert_eq!(app.round().label(), "Game 5 - •✓");
+        assert_eq!(app.round().label(), "Game 5 - ▪️ ✅");
         app.update(Message::ViewLevel(6)); // all open once finished
         assert_eq!(app.level, 6);
     }
@@ -428,7 +470,7 @@ mod tests {
         for i in 0..7 {
             guess(&mut app, &format!("nope {i}")); // 7th is ignored
         }
-        assert!(app.round().finished() && !app.round().won);
+        assert!(app.round().finished() && !app.round().won());
         assert_eq!(app.round().guesses.len(), 6);
         app.update(Message::NewGame);
         assert_eq!(
@@ -441,11 +483,27 @@ mod tests {
     }
 
     #[test]
+    fn franchise_guess_is_a_yellow_miss() {
+        let mut app = App::new(); // round 5 = Portal 2
+        guess(&mut app, " portal ");
+        guess(&mut app, "Half-Life 2");
+        assert_eq!(app.level, 3); // still uses up the level
+        assert!(matches!(
+            app.round().level_status(1),
+            LevelStatus::Franchise
+        ));
+        assert!(matches!(app.round().level_status(2), LevelStatus::Wrong));
+        guess(&mut app, "Portal 2");
+        assert_eq!(app.round().label(), "Game 5 - 🟡 ▪️ ✅");
+        assert_eq!(GAMES[1].judge("Hollow Knight"), Verdict::Wrong); // Celeste: no franchise
+    }
+
+    #[test]
     fn tips_in_order() {
         let g = &GAMES[0];
         let tips: Vec<_> = (1..=6).map(|l| g.tip(l)).collect();
         assert_eq!(tips[0], None);
-        assert_eq!(tips[1].as_deref(), Some("Score: 92"));
+        assert_eq!(tips[1].as_deref(), Some("IGDB User Score: 92"));
         assert_eq!(tips[2].as_deref(), Some("Platforms: Nintendo 64"));
         assert_eq!(tips[3].as_deref(), Some("Genres: Adventure, Puzzle"));
         assert_eq!(tips[4].as_deref(), Some("Original Release: 1998"));
