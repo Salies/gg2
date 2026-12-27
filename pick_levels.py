@@ -21,15 +21,14 @@ Pipeline
                 manifest.json (with a needs_review flag).
 
 Usage
-  python pick_levels.py 1942 --title "The Witcher 3: Wild Hunt" \
-      --alt "Witcher 3" --distractors distractors.txt
+  python pick_levels.py 26226
 
-  Reads  data/games/<igdb_id>/raw/screenshot_<idx>.jpg      (idx 0-indexed)
+  Reads  data/games.db                                      (title, alt names, similar games)
+         data/games/<igdb_id>/raw/screenshot_<idx>.jpg      (idx 0-indexed)
   Writes data/games/<igdb_id>/processed/screenshot_<order>.jpg  (order 1-indexed)
 
-  distractors.txt: one game title per line. Best source is IGDB itself: the game's
-  `similar_games`, other games in its `franchises`, plus popular games of the same
-  genre/era. 30-80 titles works well. Alternative names come from `alternative_names`.
+  CLIP distractors are the game's `similar_game` rows, the other games in the DB, and
+  a generic list of popular games as padding (30-80 titles works well).
 
   --no-clip   heuristic only (no torch needed)
   --no-ocr    skip OCR (no easyocr needed; title leaks will NOT be caught)
@@ -44,6 +43,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sqlite3
 import sys
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -70,13 +70,22 @@ class Config:
     title_match: float = 0.85        # fuzzy match threshold for title leaks
     beam_width: int = 400
     reuse_penalty: float = 0.08      # only used if <6 usable screenshots remain
+    min_distractors: int = 40        # pad with DEFAULT_DISTRACTORS up to this many
+    clip_model: str = "ViT-L-14"
+    clip_pretrained: str = "openai"
+
+
+DATA_DIR = Path(__file__).resolve().parent / "data"
+DB_PATH = DATA_DIR / "games.db"
+GAMES_DIR = DATA_DIR / "games"
+SHOT_PATTERN = "screenshot_*"
 
 
 STOPWORDS = {"the", "of", "and", "a", "an", "to", "in", "on", "for", "edition", "game",
              "remastered", "remake", "hd", "definitive", "complete", "deluxe",
              "ii", "iii", "iv", "vi", "vii", "viii"}
 
-# Generic fallback distractors, only used when CLIP is on and none are supplied.
+# Generic distractors, used to pad the DB-derived list when it is short.
 DEFAULT_DISTRACTORS = [
     "Minecraft", "Grand Theft Auto V", "The Elder Scrolls V: Skyrim", "Dark Souls",
     "Elden Ring", "The Legend of Zelda: Breath of the Wild", "Super Mario Odyssey",
@@ -92,6 +101,57 @@ DEFAULT_DISTRACTORS = [
 
 
 # --------------------------------------------------------------------------- data
+@dataclass
+class GameInfo:
+    igdb_id: int
+    title: str
+    alts: list[str]
+    similar: list[str]
+    others: list[str]                # other games stored in the DB
+    raw_count: int
+
+
+def load_game(igdb_id: int) -> GameInfo | None:
+    if not DB_PATH.exists():
+        raise FileNotFoundError(f"database not found: {DB_PATH}")
+    con = sqlite3.connect(DB_PATH)
+    try:
+        row = con.execute("select game_name, game_raw_screenshot_count from game where igdb_id = ?",
+                          (igdb_id,)).fetchone()
+        if row is None:
+            return None
+
+        def names(sql):
+            return [r[0] for r in con.execute(sql, (igdb_id,))]
+
+        return GameInfo(
+            igdb_id=igdb_id,
+            title=row[0],
+            raw_count=row[1],
+            alts=names("select game_alt_name from alt_name where igdb_game_id = ?"),
+            similar=names("select similar_game_name from similar_game where igdb_game_id = ?"),
+            others=names("select game_name from game where igdb_id != ?"),
+        )
+    finally:
+        con.close()
+
+
+def is_latin(s: str) -> bool:
+    """True if most letters are ASCII; CLIP's text encoder handles little else."""
+    letters = [ch for ch in s if ch.isalpha()]
+    return bool(letters) and sum(ch.isascii() for ch in letters) / len(letters) >= 0.8
+
+
+def build_distractors(game: GameInfo, cfg: Config) -> list[str]:
+    out = list(game.similar) + list(game.others)
+    for d in DEFAULT_DISTRACTORS:
+        if len(out) >= cfg.min_distractors:
+            break
+        if d not in out:
+            out.append(d)
+    return out
+
+
 @dataclass
 class Shot:
     path: Path
@@ -455,10 +515,19 @@ def select(cands: list[Cand], cfg: Config, allow_reuse: bool):
 def run(args) -> int:
     cfg = Config()
     log = (lambda *a: None) if args.quiet else (lambda *a: print(*a, file=sys.stderr))
-    game_dir = Path(args.root) / str(args.igdb_id)
+
+    game = load_game(args.igdb_id)
+    if game is None:
+        print(f"Game {args.igdb_id} not found in {DB_PATH}.", file=sys.stderr)
+        return 2
+    log(f"{game.title} ({game.igdb_id}): {len(game.alts)} alt names, "
+        f"{len(game.similar)} similar games")
+
+    game_dir = GAMES_DIR / str(game.igdb_id)
     folder = game_dir / "raw"
-    outdir = Path(args.out) if args.out else game_dir / "processed"
-    names = [args.title, *args.alt]
+    outdir = game_dir / "processed"
+    names = [game.title, *game.alts]
+    clip_alts = [a for a in game.alts if is_latin(a)]
 
     ocr = None
     if not args.no_ocr:
@@ -469,19 +538,22 @@ def run(args) -> int:
 
     clip = None
     if not args.no_clip:
-        distractors = DEFAULT_DISTRACTORS
-        if args.distractors:
-            distractors = [l.strip() for l in Path(args.distractors).read_text("utf-8").splitlines()
-                           if l.strip() and not l.startswith("#")]
-        else:
-            log("  no --distractors given: using a generic list (similar games work much better)")
+        distractors = build_distractors(game, cfg)
+        if not game.similar:
+            log("  no similar games in the DB: CLIP distractors are mostly generic")
         try:
-            clip = ClipScorer(args.title, args.alt, distractors, args.clip_model, args.clip_pretrained)
+            clip = ClipScorer(game.title, clip_alts, distractors, cfg.clip_model, cfg.clip_pretrained)
         except ImportError:
             log("  torch/open_clip not installed: heuristic scoring only")
 
     log(f"Loading screenshots from {folder}")
-    shots, rejected = load_shots(folder, args.pattern, cfg, ocr, title_words(names), log)
+    if not folder.is_dir():
+        print(f"Screenshot folder not found: {folder}", file=sys.stderr)
+        return 2
+    found = len(list(folder.glob(SHOT_PATTERN)))
+    if found != game.raw_count:
+        log(f"  warning: DB lists {game.raw_count} raw screenshots, folder has {found}")
+    shots, rejected = load_shots(folder, SHOT_PATTERN, cfg, ocr, title_words(names), log)
     if not shots:
         print("No usable screenshots.", file=sys.stderr)
         return 2
@@ -536,7 +608,8 @@ def run(args) -> int:
         review.append("no OCR; check crops for the game's name")
 
     manifest = {
-        "title": args.title,
+        "igdb_id": game.igdb_id,
+        "title": game.title,
         "clip_weight": round(clip_w, 2),
         "usable_screenshots": len(shots),
         "rejected": rejected,
@@ -554,17 +627,9 @@ def run(args) -> int:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("igdb_id", help="IGDB game id")
-    ap.add_argument("--root", default="data/games", help="games folder (default: data/games)")
-    ap.add_argument("--title", required=True, help="the game's name")
-    ap.add_argument("--alt", action="append", default=[], help="alternative name (repeatable)")
-    ap.add_argument("--distractors", help="text file, one other game title per line")
-    ap.add_argument("--out", help="output folder (default: <root>/<igdb_id>/processed)")
-    ap.add_argument("--pattern", default="screenshot_*", help="glob for screenshots")
-    ap.add_argument("--no-clip", action="store_true")
-    ap.add_argument("--no-ocr", action="store_true")
-    ap.add_argument("--clip-model", default="ViT-L-14")
-    ap.add_argument("--clip-pretrained", default="openai")
+    ap.add_argument("igdb_id", type=int, help="IGDB game id (must exist in data/games.db)")
+    ap.add_argument("--no-clip", action="store_true", help="heuristic scoring only")
+    ap.add_argument("--no-ocr", action="store_true", help="skip OCR")
     ap.add_argument("--quiet", action="store_true")
     sys.exit(run(ap.parse_args()))
 
