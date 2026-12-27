@@ -32,3 +32,15 @@ create table if not exists developer (
     developer_name text not null,
     primary key (igdb_game_id, developer_name)
 );
+
+create table if not exists alt_name (
+    igdb_game_id integer not null references game(igdb_id) on delete cascade,
+    game_alt_name text not null,
+    primary key (igdb_game_id, game_alt_name)
+);
+
+create table if not exists similar_game (
+    igdb_game_id integer not null references game(igdb_id) on delete cascade,
+    similar_game_name text not null,
+    primary key (igdb_game_id, similar_game_name)
+);
