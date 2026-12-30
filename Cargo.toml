@@ -1,0 +1,32 @@
+[package]
+name = "game-guesser-infinite"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+
+[dependencies]
+anyhow = "1"
+dotenvy = "0.15"
+futures = "0.3"
+hf-hub = { version = "0.4", default-features = false, features = ["tokio", "rustls-tls"] }
+iced = { version = "0.14", features = ["tokio", "image"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+imageproc = { version = "0.25", default-features = false }
+ndarray = "0.16"
+# pinned: paddle-ocr-rs is written against this release, and both must share one ONNX Runtime
+ort = { version = "=2.0.0-rc.10", default-features = false, features = ["ndarray"] }
+paddle-ocr-rs = "0.6.1"
+rand = "0.10"
+rayon = "1"
+reqwest = { version = "0.13", features = ["json", "stream"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tokio = { version = "1", features = ["fs", "io-util", "rt-multi-thread", "sync", "time"] }
+
+# image decoding, OCR and the level picker are far too slow unoptimized
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
