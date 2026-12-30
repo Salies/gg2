@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::OnceCell;
 
-const TOP_N: u32 = 10_000;
+/// Default for TOP_N when it is not set in .env
+const DEFAULT_TOP_N: u32 = 500;
 const MIN_SCREENSHOTS: usize = 6;
 const SEARCH_LIMIT: u32 = 20;
 
@@ -24,6 +25,8 @@ pub struct Igdb {
     client_id: String,
     secret: String,
     token: OnceCell<String>,
+    /// How many of the top games (by total rating count) the random picker draws from
+    top_n: u32,
 }
 
 /// A game as stored in the DB, cleaned up from IGDB's response.
@@ -65,11 +68,19 @@ impl std::fmt::Display for SearchResult {
 impl Igdb {
     pub fn from_env() -> Result<Self> {
         let var = |name| std::env::var(name).with_context(|| format!("{name} is not set (.env)"));
+        let top_n = match std::env::var("TOP_N") {
+            Ok(value) => match value.trim().parse::<u32>() {
+                Ok(n) if n > 0 => n,
+                _ => anyhow::bail!("TOP_N must be a positive integer (.env), got {value:?}"),
+            },
+            Err(_) => DEFAULT_TOP_N,
+        };
         Ok(Self {
             http: reqwest::Client::new(),
             client_id: var("TWITCH_CLIENT_ID")?,
             secret: var("TWITCH_SECRET")?,
             token: OnceCell::new(),
+            top_n,
         })
     }
 
@@ -129,7 +140,7 @@ impl Igdb {
         Ok(games.into_iter().next())
     }
 
-    /// Returns a random game from the top TOP_N on IGDB (by total rating count)
+    /// Returns a random game from the top TOP_N (from .env, default DEFAULT_TOP_N) on IGDB (by total rating count)
     /// that has at least MIN_SCREENSHOTS screenshots and is not in `exclude_ids` (already stored or rejected).
     pub async fn fetch_random_game(&self, exclude_ids: &[u64]) -> Result<Game> {
         // Games already in the DB are left out of the query, so the top N is taken from the rest
@@ -144,7 +155,7 @@ impl Igdb {
 
         // Try the offsets in random order; if a game has too few screenshots, try the next one.
         // Each offset is tried once, so this ends after at most TOP_N requests.
-        let mut offsets: Vec<u32> = (0..TOP_N).collect();
+        let mut offsets: Vec<u32> = (0..self.top_n).collect();
         offsets.shuffle(&mut rand::rng());
         for offset in offsets {
             if let Some(candidate) = self.fetch_game_at(offset, &exclude_clause).await?
@@ -153,7 +164,7 @@ impl Igdb {
                 return candidate.clean();
             }
         }
-        anyhow::bail!("None of the top {TOP_N} games has {MIN_SCREENSHOTS}+ screenshots")
+        anyhow::bail!("None of the top {} games has {MIN_SCREENSHOTS}+ screenshots", self.top_n)
     }
 
     /// Main games matching `query`, for the guess picker.
